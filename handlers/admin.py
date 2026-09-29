@@ -160,6 +160,7 @@ async def post_now(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 async def set_timezone(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not _is_admin(update): return
     user_id = str(update.effective_user.id)
     args = context.args
 

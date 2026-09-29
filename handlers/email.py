@@ -9,6 +9,8 @@ from email_newsletter import add_email_subscriber, remove_email_subscriber
 
 
 async def subscribe_email(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.effective_user:
+        return
     user_id = str(update.effective_user.id)
     if not context.args or len(context.args) < 1:
         await update.message.reply_text(
@@ -35,6 +37,8 @@ async def subscribe_email(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 
 
 async def unsubscribe_email(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.effective_user:
+        return
     if not context.args or len(context.args) < 1:
         await update.message.reply_text(
             "📧 Отписка от дайджеста\n\n"

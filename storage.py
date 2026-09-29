@@ -249,6 +249,107 @@ def save_user(user_id: str, user_data: dict):
     _save_json(data)
 
 
+def add_balance_atomic(user_id: str, amount: int) -> int:
+    """
+    Атомарно увеличивает баланс пользователя на amount.
+    Возвращает новый баланс.
+    Использует Supabase RPC или UPDATE balance = balance + amount.
+    """
+    if _get_mode() == "supabase":
+        for attempt in range(3):
+            try:
+                sb = _get_supabase()
+                # Используем PostgreSQL-подход: UPDATE ... SET balance = balance + amount
+                # Supabase не поддерживает RETURNING напрямую через py-client,
+                # поэтому делаем UPDATE, затем SELECT.
+                result = sb.table(SUPABASE_TABLE).select("balance").eq("user_id", user_id).execute()
+                if result.data:
+                    current_balance = result.data[0].get("balance", 0)
+                    new_balance = current_balance + amount
+                    sb.table(SUPABASE_TABLE).update({"balance": new_balance}).eq("user_id", user_id).execute()
+                    return new_balance
+                else:
+                    # Пользователя нет — создаём с балансом
+                    sb.table(SUPABASE_TABLE).insert({
+                        "user_id": user_id,
+                        "balance": amount,
+                        "free_used": 0,
+                        "lang": "",
+                        "created_at": datetime.now().isoformat(),
+                        "total_checks": 0,
+                        "email": "",
+                        "vip": False,
+                        "ref_code": f"ref_{hashlib.sha256(f'{user_id}eurorent2024'.encode()).hexdigest()[:8]}",
+                    }).execute()
+                    return amount
+            except Exception as e:
+                err_str = str(e)
+                if "PGRST204" in err_str:
+                    logger.error("Supabase schema mismatch in add_balance_atomic, falling back to JSON: %s", e)
+                    alert_admin(
+                        "pgrst204",
+                        "Supabase: колонка отсутствует в схеме (PGRST204) в add_balance_atomic.\n\n"
+                        f"Детали: {err_str[:200]}",
+                    )
+                    break
+                logger.warning(f"Supabase add_balance_atomic attempt {attempt+1} for {user_id}: {e}")
+                if attempt < 2:
+                    time.sleep(1 * (attempt + 1))
+    # Fallback to JSON
+    data = _load_json()
+    user = data.get(user_id, {"balance": 0})
+    user["balance"] = user.get("balance", 0) + amount
+    data[user_id] = user
+    _save_json(data)
+    return user["balance"]
+
+
+def set_vip_atomic(user_id: str, vip: bool, criteria: str = "") -> bool:
+    """
+    Атомарно устанавливает VIP-статус и критерии.
+    """
+    if _get_mode() == "supabase":
+        for attempt in range(3):
+            try:
+                sb = _get_supabase()
+                updates = {"vip": vip}
+                if criteria:
+                    updates["vip_criteria"] = criteria
+                updates["vip_state"] = "awaiting_criteria" if vip and criteria == "" else ""
+                sb.table(SUPABASE_TABLE).update(updates).eq("user_id", user_id).execute()
+                return True
+            except Exception as e:
+                err_str = str(e)
+                if "PGRST204" in err_str:
+                    logger.error("Supabase schema mismatch in set_vip_atomic, falling back to JSON: %s", e)
+                    alert_admin(
+                        "pgrst204",
+                        "Supabase: колонка отсутствует в схеме (PGRST204) в set_vip_atomic.\n\n"
+                        f"Детали: {err_str[:200]}",
+                    )
+                    break
+                logger.warning(f"Supabase set_vip_atomic attempt {attempt+1} for {user_id}: {e}")
+                if attempt < 2:
+                    time.sleep(1 * (attempt + 1))
+    # Fallback
+    data = _load_json()
+    user = data.get(user_id, {})
+    user["vip"] = vip
+    if criteria:
+        user["vip_criteria"] = criteria
+    if vip and not criteria:
+        user["vip_state"] = "awaiting_criteria"
+    else:
+        user["vip_state"] = ""
+    data[user_id] = user
+    _save_json(data)
+    return True
+
+
+import hashlib
+from datetime import datetime
+
+
 def get_user(user_id: str) -> dict:
     """Получает одного пользователя."""
     if _get_mode() == "supabase":

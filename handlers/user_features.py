@@ -93,6 +93,8 @@ def get_last_listing_text(user_id: str) -> str:
 # ── Избранное ──────────────────────────────────────────────────
 
 async def favorite_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.effective_user:
+        return
     user_id = str(update.effective_user.id)
     last_url = await asyncio.to_thread(get_last_url, user_id)
     fallback_text = await asyncio.to_thread(get_last_listing_text, user_id)
@@ -115,6 +117,8 @@ async def favorite_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
 
 async def favorites_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.effective_user:
+        return
     user_id = str(update.effective_user.id)
     favs = await asyncio.to_thread(get_favorites, user_id)
 
@@ -145,6 +149,8 @@ async def favorites_command(update: Update, context: ContextTypes.DEFAULT_TYPE) 
 # ── Трекер заявок ──────────────────────────────────────────────
 
 async def track_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.effective_user:
+        return
     user_id = str(update.effective_user.id)
 
     if not context.args:
@@ -172,6 +178,8 @@ async def track_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
 
 async def mytracks_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.effective_user:
+        return
     user_id = str(update.effective_user.id)
     entries = await asyncio.to_thread(get_tracker_entries, user_id)
 
@@ -195,6 +203,8 @@ async def mytracks_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
 
 async def track_status_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.effective_user:
+        return
     user_id = str(update.effective_user.id)
 
     if len(context.args) < 2:
@@ -223,6 +233,8 @@ async def track_status_command(update: Update, context: ContextTypes.DEFAULT_TYP
 # ── Рабочий адрес ──────────────────────────────────────────────
 
 async def set_work_address_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.effective_user:
+        return
     user_id = str(update.effective_user.id)
 
     if not context.args:
@@ -259,6 +271,8 @@ PROFILE_LABELS = {
 
 async def set_profile_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Устанавливает профиль пользователя для генерации писем."""
+    if not update.effective_user:
+        return
     user_id = str(update.effective_user.id)
     profile = await _get_profile(user_id)
 
@@ -289,6 +303,8 @@ async def set_profile_command(update: Update, context: ContextTypes.DEFAULT_TYPE
 
 async def skip_profile_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Отмена заполнения профиля."""
+    if not update.effective_user:
+        return
     user_id = str(update.effective_user.id)
     user = await asyncio.to_thread(get_user, user_id)
     user.pop("profile_state", None)
@@ -298,6 +314,8 @@ async def skip_profile_command(update: Update, context: ContextTypes.DEFAULT_TYP
 
 async def profile_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Показывает текущий профиль."""
+    if not update.effective_user:
+        return
     user_id = str(update.effective_user.id)
     profile = await _get_profile(user_id)
 
@@ -312,6 +330,8 @@ async def profile_command(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 
 async def filters_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Показывает и переключает фильтры."""
+    if not update.effective_user:
+        return
     user_id = str(update.effective_user.id)
     filters = await asyncio.to_thread(get_user_filters, user_id)
     f = "✅" if filters.get("filter_furnished") else "❌"
@@ -333,6 +353,8 @@ async def filters_command(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 
 async def generate_letter_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Генерирует мотивационное письмо арендодателю."""
+    if not update.effective_user:
+        return
     user_id = str(update.effective_user.id)
     profile = await _get_profile(user_id)
 
@@ -391,6 +413,8 @@ async def generate_letter_command(update: Update, context: ContextTypes.DEFAULT_
 
 async def reply_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Генерирует ответ на сообщение арендодателю."""
+    if not update.effective_user:
+        return
     user_id = str(update.effective_user.id)
     profile = await _get_profile(user_id)
 
@@ -482,6 +506,8 @@ def _fetch_alert_subscriptions(user_id: str) -> list[dict]:
 
 
 async def subscribe_alert_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.effective_user:
+        return
     user_id = str(update.effective_user.id)
 
     if not context.args:
@@ -508,6 +534,8 @@ async def subscribe_alert_command(update: Update, context: ContextTypes.DEFAULT_
 
 
 async def unsubscribe_alert_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.effective_user:
+        return
     user_id = str(update.effective_user.id)
     try:
         ok = await asyncio.to_thread(_deactivate_alert_subscriptions, user_id)
@@ -518,6 +546,8 @@ async def unsubscribe_alert_command(update: Update, context: ContextTypes.DEFAUL
 
 
 async def my_alerts_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.effective_user:
+        return
     user_id = str(update.effective_user.id)
     try:
         subs = await asyncio.to_thread(_fetch_alert_subscriptions, user_id)

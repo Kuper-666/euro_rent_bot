@@ -111,7 +111,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     # Очистка старых записей каждые 10 минут
     if now - _last_flood_cleanup > 600:
         _last_flood_cleanup = now
-        cutoff = now - 120
+        cutoff = now - 3600  # 1 час
         stale = [uid for uid, (_, ws) in _flood_tracker.items() if ws < cutoff]
         for uid in stale:
             del _flood_tracker[uid]

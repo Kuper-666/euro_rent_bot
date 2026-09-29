@@ -53,6 +53,8 @@ async def pin_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
 
 async def group_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.effective_user:
+        return
     bot_username = context.bot.username
     keyboard = InlineKeyboardMarkup([
         [InlineKeyboardButton("🚀 Открыть бота в личке", url=f"https://t.me/{bot_username}")]
@@ -64,6 +66,8 @@ async def group_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
 
 async def group_help(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.effective_user:
+        return
     bot_username = context.bot.username
     keyboard = InlineKeyboardMarkup([
         [InlineKeyboardButton("📖 Открыть помощь в личке", url=f"https://t.me/{bot_username}?start=help")]
@@ -101,6 +105,8 @@ async def group_greeting(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
 
 async def group_rules(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.effective_user:
+        return
     if update.effective_chat.type not in ["group", "supergroup"]:
         return
 
@@ -118,6 +124,8 @@ async def group_rules(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
 
 async def handle_group_listing(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.effective_user:
+        return
     if update.effective_chat.type not in ["group", "supergroup"]:
         return
 

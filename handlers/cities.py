@@ -29,6 +29,8 @@ def get_cities_keyboard():
 
 
 async def cmd_cities(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.effective_user:
+        return
     lang = await asyncio.to_thread(get_lang, update)
     user_id = str(update.effective_user.id)
     current_city = await asyncio.to_thread(get_user_city, user_id)
@@ -46,6 +48,8 @@ async def cmd_cities(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
 
 
 async def handle_city_selection(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.callback_query or not update.callback_query.from_user:
+        return
     query = update.callback_query
     await query.answer()
     lang = await asyncio.to_thread(get_lang, update)

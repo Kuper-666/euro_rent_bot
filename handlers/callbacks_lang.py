@@ -12,6 +12,8 @@ logger = logging.getLogger(__name__)
 
 
 async def handle_lang_switch(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.callback_query or not update.callback_query.from_user:
+        return
     query = update.callback_query
     data_prefix = query.data.split(":")[0] if ":" in query.data else query.data
     new_lang = data_prefix.split("_", 1)[1]

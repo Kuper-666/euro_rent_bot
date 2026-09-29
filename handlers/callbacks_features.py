@@ -22,6 +22,8 @@ logger = logging.getLogger(__name__)
 
 
 async def handle_filter_toggle(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.callback_query or not update.callback_query.from_user:
+        return
     query = update.callback_query
     user_id = str(update.effective_user.id)
     filter_type = query.data.split(":")[1] if ":" in query.data else ""
@@ -58,6 +60,8 @@ async def handle_filter_toggle(update: Update, context: ContextTypes.DEFAULT_TYP
 
 
 async def handle_fav_delete(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.callback_query or not update.callback_query.from_user:
+        return
     query = update.callback_query
     user_id = str(update.effective_user.id)
     fav_id = int(query.data.split(":")[1]) if ":" in query.data else 0
@@ -72,6 +76,8 @@ async def handle_fav_delete(update: Update, context: ContextTypes.DEFAULT_TYPE) 
 
 
 async def handle_track_status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.callback_query or not update.callback_query.from_user:
+        return
     query = update.callback_query
     user_id = str(update.effective_user.id)
     parts = query.data.split(":")
@@ -87,6 +93,8 @@ async def handle_track_status(update: Update, context: ContextTypes.DEFAULT_TYPE
 
 
 async def handle_gen_letter(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.callback_query or not update.callback_query.from_user:
+        return
     query = update.callback_query
     await query.answer()
     user_id = str(update.effective_user.id)
@@ -132,6 +140,8 @@ async def handle_gen_letter(update: Update, context: ContextTypes.DEFAULT_TYPE) 
 
 
 async def handle_fav_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.callback_query or not update.callback_query.from_user:
+        return
     query = update.callback_query
     user_id = str(update.effective_user.id)
     last_url = await asyncio.to_thread(get_last_url, user_id)
@@ -147,10 +157,14 @@ async def handle_fav_save(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 
 
 async def handle_copy_letter(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.callback_query or not update.callback_query.from_user:
+        return
     await update.callback_query.answer("Скопируйте текст выше", show_alert=True)
 
 
 async def handle_pdf_letter(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.callback_query or not update.callback_query.from_user:
+        return
     query = update.callback_query
     await query.answer()
     user_id = str(update.effective_user.id)

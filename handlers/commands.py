@@ -64,6 +64,8 @@ def log_referral_event(event_type: str, user_id: str, extra: dict = None):
 # ── Простые команды ───────────────────────────────────────────
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.effective_user:
+        return
     lang = await asyncio.to_thread(get_lang, update)
     icon_path = os.path.join(os.path.dirname(__file__), "..", "icons", "help.png")
     if os.path.exists(icon_path):
@@ -73,6 +75,8 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
 
 async def revolut_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.effective_user:
+        return
     text = (
         "Для оплаты депозита вам понадобится европейский счёт.\n\n"
         "Откройте Revolut по моей ссылке и получите бонус:\n"
@@ -88,6 +92,8 @@ async def revolut_command(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 
 
 async def balance_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.effective_user:
+        return
     user_id = str(update.effective_user.id)
     user = await asyncio.to_thread(get_user, user_id)
     lang = await asyncio.to_thread(get_lang, update)
@@ -123,6 +129,8 @@ async def balance_command(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 
 
 async def ref_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.effective_user:
+        return
     user_id = str(update.effective_user.id)
     user = await asyncio.to_thread(get_user, user_id)
 
@@ -160,6 +168,8 @@ _LANG_PROMPT = {
 
 
 async def lang_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.effective_user:
+        return
     lang = await asyncio.to_thread(get_lang, update)
     keyboard = InlineKeyboardMarkup([
         [
@@ -178,6 +188,8 @@ async def lang_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
 
 async def pay_vip(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.effective_user:
+        return
     lang = await asyncio.to_thread(get_lang, update)
     await update.message.reply_text(get_msg(lang, "vip_intro"), reply_markup=kb(update))
 

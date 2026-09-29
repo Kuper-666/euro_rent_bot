@@ -14,6 +14,8 @@ logger = logging.getLogger(__name__)
 
 
 async def handle_new_listing(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.callback_query or not update.callback_query.from_user:
+        return
     query = update.callback_query
     await query.answer()
     try:
@@ -35,6 +37,8 @@ async def handle_new_listing(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
 
 async def handle_analyze_ad(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.callback_query or not update.callback_query.from_user:
+        return
     query = update.callback_query
     await query.answer()
     try:
@@ -92,6 +96,8 @@ async def handle_analyze_ad(update: Update, context: ContextTypes.DEFAULT_TYPE) 
 
 
 async def handle_skip_ad(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.callback_query or not update.callback_query.from_user:
+        return
     query = update.callback_query
     await query.answer()
     try:
@@ -101,10 +107,14 @@ async def handle_skip_ad(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
 
 async def handle_copy(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.callback_query or not update.callback_query.from_user:
+        return
     await update.callback_query.answer("Скопируйте текст выше", show_alert=True)
 
 
 async def handle_share(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.callback_query or not update.callback_query.from_user:
+        return
     query = update.callback_query
     await query.answer()
     user_id = str(update.effective_user.id)
@@ -119,6 +129,8 @@ async def handle_share(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
 
 async def handle_pdf(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.callback_query or not update.callback_query.from_user:
+        return
     query = update.callback_query
     await query.answer()
     user_id = str(update.effective_user.id)
@@ -131,6 +143,8 @@ async def handle_pdf(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
 
 
 async def handle_show_pay(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.callback_query or not update.callback_query.from_user:
+        return
     query = update.callback_query
     await query.answer()
     user_id = str(update.effective_user.id)
