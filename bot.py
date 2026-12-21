@@ -20,6 +20,7 @@ from telegram.ext import (
 )
 from config import TELEGRAM_TOKEN, PDF_PRICE, VIP_PRICE
 from metrics import log_event
+from source_tracking import normalize_source
 from telegram_retry import safe_send
 from handlers.callbacks_lang import handle_lang_switch
 from handlers.callbacks_listing import (
@@ -66,7 +67,7 @@ from handlers.payments import (
 )
 from handlers.admin import (
     stats_command, ref_stats_command, metrics_command,
-    subscribers_count, post_now, set_timezone,
+    subscribers_count, post_now, set_timezone, sources_command,
 )
 from handlers.groups import (
     welcome_new_member, pin_message,
@@ -374,6 +375,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     lang = await asyncio.to_thread(get_lang, update)
 
     user_id = str(update.effective_user.id)
+    payload = context.args[0][:512] if context.args else ""  # Ограничение длины payload
+    source = normalize_source(payload)
     # load_data — синхронный full-table scan; используется дальше в этой же
     # функции для линейного поиска по ref_code (см. ref_ deep-link ветку),
     # поэтому не заменяем на point-lookup, а просто не блокируем event loop.
@@ -388,15 +391,25 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             "created_at": datetime.now().isoformat(),
             "total_checks": 0,
             "email": "",
+            "source": source,
         }
         await asyncio.to_thread(save_data, data)
-        log_event("new_user", user_id=user_id)
-    elif not data[user_id].get("ref_code"):
-        data[user_id]["ref_code"] = f"ref_{hashlib.sha256(f'{user_id}eurorent2024'.encode()).hexdigest()[:8]}"
-        await asyncio.to_thread(save_data, data)
+        log_event("new_user", user_id=user_id, source=source)
+    else:
+        changed = False
+        if not data[user_id].get("ref_code"):
+            data[user_id]["ref_code"] = f"ref_{hashlib.sha256(f'{user_id}eurorent2024'.encode()).hexdigest()[:8]}"
+            changed = True
+        if not data[user_id].get("source"):
+            # Пользователь создан до внедрения учёта источников: его первый
+            # визит уже состоялся, поэтому фиксируем direct и не перезаписываем
+            # источник рекламной меткой при повторных /start (first-touch).
+            data[user_id]["source"] = "direct"
+            changed = True
+        if changed:
+            await asyncio.to_thread(save_data, data)
 
-    if context.args and len(context.args) > 0:
-        payload = context.args[0][:512]  # Ограничение длины payload
+    if payload:
         if payload.startswith("an_"):
             # Новый формат: короткий токен
             token = payload[len("an_"):]
@@ -549,6 +562,7 @@ if __name__ == "__main__":
     application.add_handler(CommandHandler("ref_stats", ref_stats_command, priv))
     application.add_handler(CommandHandler("post_now", post_now, priv))
     application.add_handler(CommandHandler("stats", stats_command, priv))
+    application.add_handler(CommandHandler("sources", sources_command, priv))
 
     # Phase 1: Новые фичи
     application.add_handler(CommandHandler("favorite", favorite_command, priv))

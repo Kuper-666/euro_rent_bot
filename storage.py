@@ -93,6 +93,7 @@ def _user_to_row(uid: str, info: dict) -> dict:
         "last_listing_text": info.get("last_listing_text", ""),
         "last_reminder": info.get("last_reminder", 0),
         "last_limit_reminder": info.get("last_limit_reminder", 0),
+        "source": info.get("source", "") or "",
     }
 
 
@@ -132,7 +133,45 @@ def _row_to_user(row: dict) -> dict:
         "last_listing_text": row.get("last_listing_text", ""),
         "last_reminder": row.get("last_reminder", 0),
         "last_limit_reminder": row.get("last_limit_reminder", 0),
+        "source": row.get("source", "") or "",
     }
+
+
+# None = ещё не проверяли, False = колонки Users.source нет (миграция не применена)
+_source_column_supported = None
+
+
+def _prepare_row(uid: str, info: dict) -> dict:
+    row = _user_to_row(uid, info)
+    if _source_column_supported is False:
+        row.pop("source", None)
+    return row
+
+
+def _handle_missing_source_column(row_data: dict, err_str: str):
+    """
+    Если миграция source ещё не применена, Supabase отвечает PGRST204 на
+    update/insert с колонкой source. Не роняем сохранение пользователя и не
+    уходим в JSON-fallback — повторяем запись без source и один раз
+    предупреждаем админа.
+    """
+    global _source_column_supported
+    if "PGRST204" not in err_str or "source" not in err_str or "source" not in row_data:
+        return None
+    first_time = _source_column_supported is not False
+    _source_column_supported = False
+    if first_time:
+        logger.error(
+            "Supabase: колонка Users.source отсутствует — сохраняю без неё. "
+            "Примени migrate_source_tracking.sql"
+        )
+        alert_admin(
+            "pgrst204_source",
+            "Supabase: колонка Users.source ещё не создана (миграция "
+            "migrate_source_tracking.sql не применена). Бот продолжает работать, "
+            "но источники переходов не сохраняются до применения миграции.",
+        )
+    return {k: v for k, v in row_data.items() if k != "source"}
 
 
 def load_data():
@@ -188,11 +227,20 @@ def save_data(data):
 
                 # Обновляем или вставляем каждого пользователя
                 for uid, info in data.items():
-                    row_data = _user_to_row(uid, info)
-                    if uid in existing:
-                        sb.table(SUPABASE_TABLE).update(row_data).eq("user_id", uid).execute()
-                    else:
-                        sb.table(SUPABASE_TABLE).insert(row_data).execute()
+                    row_data = _prepare_row(uid, info)
+                    try:
+                        if uid in existing:
+                            sb.table(SUPABASE_TABLE).update(row_data).eq("user_id", uid).execute()
+                        else:
+                            sb.table(SUPABASE_TABLE).insert(row_data).execute()
+                    except Exception as inner_e:
+                        retry_row = _handle_missing_source_column(row_data, str(inner_e))
+                        if retry_row is None:
+                            raise
+                        if uid in existing:
+                            sb.table(SUPABASE_TABLE).update(retry_row).eq("user_id", uid).execute()
+                        else:
+                            sb.table(SUPABASE_TABLE).insert(retry_row).execute()
                 return
             except Exception as e:
                 err_str = str(e)
@@ -219,11 +267,20 @@ def save_user(user_id: str, user_data: dict):
             try:
                 sb = _get_supabase()
                 result = sb.table(SUPABASE_TABLE).select("user_id").eq("user_id", user_id).execute()
-                row_data = _user_to_row(user_id, user_data)
-                if result.data:
-                    sb.table(SUPABASE_TABLE).update(row_data).eq("user_id", user_id).execute()
-                else:
-                    sb.table(SUPABASE_TABLE).insert(row_data).execute()
+                row_data = _prepare_row(user_id, user_data)
+                try:
+                    if result.data:
+                        sb.table(SUPABASE_TABLE).update(row_data).eq("user_id", user_id).execute()
+                    else:
+                        sb.table(SUPABASE_TABLE).insert(row_data).execute()
+                except Exception as inner_e:
+                    retry_row = _handle_missing_source_column(row_data, str(inner_e))
+                    if retry_row is None:
+                        raise
+                    if result.data:
+                        sb.table(SUPABASE_TABLE).update(retry_row).eq("user_id", user_id).execute()
+                    else:
+                        sb.table(SUPABASE_TABLE).insert(retry_row).execute()
                 return
             except Exception as e:
                 err_str = str(e)

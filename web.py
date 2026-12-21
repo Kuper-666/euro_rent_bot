@@ -90,6 +90,11 @@ def api_analyze():
         # Save to mobile analysis history
         from storage import save_mobile_analysis
         save_mobile_analysis(user_id, text, analysis)
+        try:
+            from source_tracking import record_user_check
+            record_user_check(user_id)
+        except Exception as e:
+            logger.warning("record_user_check (mobile) failed: %s", e)
 
         return jsonify({
             "id": f"analysis_{int(time.time() * 1000)}",

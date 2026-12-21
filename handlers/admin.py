@@ -1,4 +1,4 @@
-"""Админ-команды: stats, ref_stats, metrics, subscribers, post_now, set_timezone."""
+"""Админ-команды: stats, sources, ref_stats, metrics, subscribers, post_now, set_timezone."""
 import os
 import time
 import json
@@ -59,9 +59,59 @@ async def stats_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         f"💳 Оплачивали: <b>{total_paid}</b>\n"
         f"💎 VIP: <b>{total_vip}</b>\n"
         f"📄 PDF: <b>{total_pdf}</b>\n\n"
-        f"🏆 <b>Топ:</b>\n{top_text or '  Нет данных'}"
+        f"🏆 <b>Топ:</b>\n{top_text or '  Нет данных'}\n\n"
+        f"🔗 Источники: /sources"
     )
     await update.message.reply_text(text, parse_mode="HTML")
+
+
+_SOURCE_COL_WIDTH = 18
+_SOURCE_TABLE_MAX_ROWS = 20
+
+
+def _format_source_table(rows: list) -> str:
+    """Форматирует агрегированные источники в моноширинную таблицу (<pre>)."""
+    if not rows:
+        return "  нет данных за период"
+    lines = [
+        f"{'источник':<{_SOURCE_COL_WIDTH}} {'запуски':>7} {'проверка':>8} {'конв.%':>7}"
+    ]
+    for r in rows[:_SOURCE_TABLE_MAX_ROWS]:
+        name = r["source"][:_SOURCE_COL_WIDTH]
+        lines.append(
+            f"{name:<{_SOURCE_COL_WIDTH}} {r['launches']:>7} {r['checked']:>8} {r['conversion']:>6.1f}%"
+        )
+    if len(rows) > _SOURCE_TABLE_MAX_ROWS:
+        lines.append(f"… ещё {len(rows) - _SOURCE_TABLE_MAX_ROWS} источников")
+    total_launches = sum(r["launches"] for r in rows)
+    total_checked = sum(r["checked"] for r in rows)
+    total_conv = (total_checked / total_launches * 100) if total_launches else 0.0
+    width = _SOURCE_COL_WIDTH + 1 + 7 + 1 + 8 + 1 + 7
+    lines.append("-" * width)
+    lines.append(
+        f"{'ИТОГО':<{_SOURCE_COL_WIDTH}} {total_launches:>7} {total_checked:>8} {total_conv:>6.1f}%"
+    )
+    return "<pre>" + "\n".join(lines) + "</pre>"
+
+
+async def sources_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Админ-статистика: источники переходов и конверсия за 7 и 30 дней."""
+    if not _is_admin(update):
+        return
+    try:
+        from source_tracking import get_source_stats
+        stats_7 = await asyncio.to_thread(get_source_stats, 7)
+        stats_30 = await asyncio.to_thread(get_source_stats, 30)
+        text = (
+            "📊 <b>Источники переходов</b>\n\n"
+            "🗓 <b>За 7 дней</b>\n"
+            f"{_format_source_table(stats_7)}\n\n"
+            "🗓 <b>За 30 дней</b>\n"
+            f"{_format_source_table(stats_30)}"
+        )
+        await update.message.reply_text(text, parse_mode="HTML")
+    except Exception as e:
+        await update.message.reply_text(f"❌ {e}")
 
 
 async def ref_stats_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

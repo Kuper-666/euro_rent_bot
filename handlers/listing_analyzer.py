@@ -19,6 +19,7 @@ from utils import (
 )
 from services.keyboards import kb, get_analysis_inline_buttons, split_message
 from metrics import log_event
+from source_tracking import record_user_check
 from telegram_retry import safe_send
 from handlers.user_features import track_last_url
 from handlers.commands import log_referral_event
@@ -106,6 +107,7 @@ async def process_listing(update: Update, context: ContextTypes.DEFAULT_TYPE, li
                 return
             use_check(user)
             await asyncio.to_thread(save_user, user_id, user)
+            await asyncio.to_thread(record_user_check, user_id, user.get("source", ""))
 
             # Обработка реферала
             if user.get("free_used", 0) == 1 and user.get("referred_by"):

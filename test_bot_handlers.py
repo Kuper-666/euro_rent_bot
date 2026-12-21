@@ -14,10 +14,15 @@ os.environ.setdefault("GROQ_API_KEY", "test-groq-key-for-unit-tests")
 # since config.py (and web.py's `from config import MOBILE_API_KEY`) had
 # already imported and cached the empty default by then.
 os.environ.setdefault("MOBILE_API_KEY", "test_mobile_secret")
+# Never hit the real Supabase from unit tests: config.load_dotenv() does not
+# override already-set env vars, so empty strings keep storage in JSON mode.
+os.environ["SUPABASE_URL"] = ""
+os.environ["SUPABASE_KEY"] = ""
 
 import time
 import json
 import asyncio
+import tempfile
 import unittest
 from unittest.mock import MagicMock, AsyncMock, patch, PropertyMock, ANY
 
@@ -32,6 +37,13 @@ from utils import can_use, use_check, get_user_data, calc_remaining, validate_pd
 # actual metrics_events.jsonl as an unintended side effect.
 import metrics as _metrics_module
 _metrics_module.METRICS_FILE = "/tmp/test_suite_metrics_events.jsonl"
+
+# Same redirect for source_tracking's JSONL fallback so process_listing tests
+# never append to the project's real user_checks.jsonl.
+import source_tracking as _source_tracking_module
+_source_tracking_module.CHECKS_FALLBACK_FILE = os.path.join(
+    tempfile.gettempdir(), "test_suite_user_checks.jsonl"
+)
 
 
 # ── Helpers ───────────────────────────────────────────────────────
@@ -428,9 +440,10 @@ class TestSuccessfulPayment(unittest.IsolatedAsyncioTestCase):
         import bot as bot_module
         self.bot_module = bot_module
 
+    @patch("handlers.payments.add_balance_atomic", return_value=3)
     @patch("handlers.payments.save_user")
     @patch("handlers.payments.get_user")
-    async def test_pay_3(self, mock_get, mock_save):
+    async def test_pay_3(self, mock_get, mock_save, mock_add):
         user = make_user()
         mock_get.return_value = user
         update = make_update()
@@ -438,12 +451,15 @@ class TestSuccessfulPayment(unittest.IsolatedAsyncioTestCase):
         ctx = make_context()
         from handlers.payments import successful_payment
         await successful_payment(update, ctx)
-        self.assertEqual(user["balance"], 3)
-        self.assertIn("last_paid_at", user)
+        mock_add.assert_called_once_with("123", 3)
+        saved_user = mock_save.call_args[0][1]
+        self.assertEqual(saved_user["balance"], 3)
+        self.assertIn("last_paid_at", saved_user)
 
+    @patch("handlers.payments.add_balance_atomic", return_value=10)
     @patch("handlers.payments.save_user")
     @patch("handlers.payments.get_user")
-    async def test_pay_9(self, mock_get, mock_save):
+    async def test_pay_9(self, mock_get, mock_save, mock_add):
         user = make_user()
         mock_get.return_value = user
         update = make_update()
@@ -451,11 +467,14 @@ class TestSuccessfulPayment(unittest.IsolatedAsyncioTestCase):
         ctx = make_context()
         from handlers.payments import successful_payment
         await successful_payment(update, ctx)
-        self.assertEqual(user["balance"], 10)
+        mock_add.assert_called_once_with("123", 10)
+        saved_user = mock_save.call_args[0][1]
+        self.assertEqual(saved_user["balance"], 10)
 
+    @patch("handlers.payments.add_balance_atomic", return_value=-1)
     @patch("handlers.payments.save_user")
     @patch("handlers.payments.get_user")
-    async def test_pay_19_unlimited(self, mock_get, mock_save):
+    async def test_pay_19_unlimited(self, mock_get, mock_save, mock_add):
         user = make_user()
         mock_get.return_value = user
         update = make_update()
@@ -463,7 +482,9 @@ class TestSuccessfulPayment(unittest.IsolatedAsyncioTestCase):
         ctx = make_context()
         from handlers.payments import successful_payment
         await successful_payment(update, ctx)
-        self.assertEqual(user["balance"], -1)
+        mock_add.assert_called_once_with("123", -1)
+        saved_user = mock_save.call_args[0][1]
+        self.assertEqual(saved_user["balance"], -1)
 
     @patch("handlers.payments.save_user")
     @patch("handlers.payments.get_user")
@@ -499,9 +520,10 @@ class TestPayDoneAdminOnly(unittest.IsolatedAsyncioTestCase):
         update.message.reply_text.assert_not_called()
         self.assertEqual(user["balance"], 0)
 
+    @patch("handlers.payments.add_balance_atomic", return_value=3)
     @patch("handlers.payments.save_user")
     @patch("handlers.payments.get_user")
-    async def test_pay_done_3_admin_works(self, mock_get, mock_save):
+    async def test_pay_done_3_admin_works(self, mock_get, mock_save, mock_add):
         user = make_user()
         mock_get.return_value = user
         update = make_update(user_id=111)
@@ -509,6 +531,7 @@ class TestPayDoneAdminOnly(unittest.IsolatedAsyncioTestCase):
         with patch.dict(os.environ, {"ADMIN_ID": "111"}):
             from handlers.payments import pay_done_3
             await pay_done_3(update, ctx)
+        mock_add.assert_called_once_with("111", 3)
         self.assertEqual(user["balance"], 3)
 
     @patch("handlers.payments.save_user")
@@ -1281,6 +1304,69 @@ class TestStartCommand(unittest.IsolatedAsyncioTestCase):
             saved = mock_save.call_args[0][0]
             self.assertEqual(saved["123"]["lang"], "de")
             self.assertEqual(saved["123"]["balance"], 5)
+
+
+class TestStartSourceTracking(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        import bot as bot_module
+        self.bot_module = bot_module
+
+    async def _run_start(self, args, existing=None, user_id=456):
+        data = dict(existing or {})
+        saved = {}
+
+        def fake_save(new_data):
+            saved.clear()
+            saved.update(new_data)
+
+        update = make_update(user_id=user_id)
+        ctx = make_context()
+        ctx.args = args
+        with patch("bot.load_data", return_value=data), \
+             patch("bot.save_data", side_effect=fake_save), \
+             patch("bot.get_lang", return_value="ru"):
+            await self.bot_module.start(update, ctx)
+        return saved, data
+
+    async def test_new_user_source_from_deep_link(self):
+        saved, _ = await self._run_start(["instagram"])
+        self.assertEqual(saved["456"]["source"], "instagram")
+
+    async def test_new_user_without_payload_is_direct(self):
+        saved, _ = await self._run_start([])
+        self.assertEqual(saved["456"]["source"], "direct")
+
+    async def test_new_user_findmini_label_normalized(self):
+        saved, _ = await self._run_start(["_tgr_abc123"])
+        self.assertEqual(saved["456"]["source"], "findmini")
+
+    async def test_new_user_invalid_payload_becomes_other(self):
+        saved, _ = await self._run_start(["bad source!"])
+        self.assertEqual(saved["456"]["source"], "other")
+
+    async def test_existing_user_source_not_overwritten(self):
+        existing = {
+            "123": {"lang": "de", "balance": 5, "ref_code": "ref_old", "source": "instagram"}
+        }
+        saved, data = await self._run_start(["tiktok"], existing=existing, user_id=123)
+        self.assertEqual(saved, {})
+        self.assertEqual(data["123"]["source"], "instagram")
+
+    async def test_legacy_user_without_source_gets_direct_once(self):
+        existing = {"123": {"lang": "de", "balance": 5, "ref_code": "ref_old"}}
+        saved, data = await self._run_start(["instagram"], existing=existing, user_id=123)
+        self.assertEqual(saved["123"]["source"], "direct")
+        self.assertEqual(data["123"]["source"], "direct")
+
+    async def test_ref_payload_sets_referral_source_and_referrer(self):
+        existing = {
+            "123": {"ref_code": "ref_abc12345", "source": "instagram", "referrals": []}
+        }
+        with patch("bot.log_referral_event") as mock_log:
+            saved, data = await self._run_start(["ref_abc12345"], existing=existing, user_id=456)
+        self.assertEqual(saved["456"]["source"], "referral")
+        self.assertEqual(data["456"]["referred_by"], "123")
+        mock_log.assert_called_once()
 
 
 # ── All callback_data values match known branches ──────────────────
