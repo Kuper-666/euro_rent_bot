@@ -11,6 +11,10 @@ from storage import save_user, get_user
 from utils import get_lang
 from messages import get_msg
 from services.keyboards import kb
+from lifecycle import (
+    STAGE_LABELS, STAGE_ORDER, format_timestamp,
+    get_last_activity_ts, get_stage_counts, get_user_stage,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -49,9 +53,16 @@ async def stats_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
             status = "∞" if bal == -1 else str(bal)
             top_text += f"  {uid}: {checks} проверок (баланс: {status})\n"
 
+    stage_counts = get_stage_counts(data)
+    stages_text = "\n".join(
+        f"  {STAGE_LABELS[stage]}: <b>{stage_counts.get(stage, 0)}</b>"
+        for stage in STAGE_ORDER
+    )
+
     text = (
         f"📊 <b>Статистика</b>\n\n"
         f"👥 Пользователей: <b>{total_users}</b>\n"
+        f"🧭 <b>Этапы:</b>\n{stages_text}\n\n"
         f"🔍 Всего проверок: <b>{total_checks}</b>\n"
         f"🆓 Потрачено бесплатных: <b>{total_free}</b>\n"
         f"💰 Остаток балансов: <b>{total_balance}</b>\n"
@@ -60,9 +71,75 @@ async def stats_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         f"💎 VIP: <b>{total_vip}</b>\n"
         f"📄 PDF: <b>{total_pdf}</b>\n\n"
         f"🏆 <b>Топ:</b>\n{top_text or '  Нет данных'}\n\n"
+        f"👥 Пользователи: /users\n"
         f"🔗 Источники: /sources"
     )
     await update.message.reply_text(text, parse_mode="HTML")
+
+
+_USERS_TABLE_MAX_ROWS = 30
+_USER_ID_WIDTH = 12
+_STAGE_WIDTH = 20
+_DATE_WIDTH = 16
+
+
+def _format_users_table(data: dict, now=None) -> str:
+    """Таблица пользователей: этап, последняя активность (UTC), проверки, баланс."""
+    rows = []
+    for uid, user in (data or {}).items():
+        if not isinstance(user, dict):
+            continue
+        checks = int(user.get("total_checks", 0) or 0)
+        balance = user.get("balance", 0)
+        if balance is None:
+            balance = 0
+        rows.append((
+            str(uid),
+            get_user_stage(user, now=now),
+            get_last_activity_ts(user),
+            checks,
+            balance,
+        ))
+    if not rows:
+        return "  нет пользователей"
+    rows.sort(key=lambda r: (-r[2], -r[3], r[0]))
+    lines = [
+        f"{'user_id':<{_USER_ID_WIDTH}} {'этап':<{_STAGE_WIDTH}} "
+        f"{'активность (UTC)':<{_DATE_WIDTH}} {'пров.':>5} {'баланс':>6}"
+    ]
+    for uid, stage, last_ts, checks, balance in rows[:_USERS_TABLE_MAX_ROWS]:
+        bal = "∞" if balance == -1 else str(balance)
+        lines.append(
+            f"{uid[:_USER_ID_WIDTH]:<{_USER_ID_WIDTH}} "
+            f"{STAGE_LABELS[stage]:<{_STAGE_WIDTH}} "
+            f"{format_timestamp(last_ts):<{_DATE_WIDTH}} "
+            f"{checks:>5} {bal:>6}"
+        )
+    if len(rows) > _USERS_TABLE_MAX_ROWS:
+        lines.append(f"… ещё {len(rows) - _USERS_TABLE_MAX_ROWS} пользователей")
+    return "<pre>" + "\n".join(lines) + "</pre>"
+
+
+async def users_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Админ-команда: этапы пользователей и дата последней активности."""
+    if not _is_admin(update):
+        return
+    try:
+        from storage import load_data
+        data = await asyncio.to_thread(load_data)
+        stage_counts = get_stage_counts(data)
+        stages_line = ", ".join(
+            f"{STAGE_LABELS[stage]}: {stage_counts.get(stage, 0)}"
+            for stage in STAGE_ORDER
+        )
+        text = (
+            "👥 <b>Пользователи</b>\n\n"
+            f"🧭 <b>Этапы:</b> {stages_line}\n\n"
+            f"{_format_users_table(data)}"
+        )
+        await update.message.reply_text(text, parse_mode="HTML")
+    except Exception as e:
+        await update.message.reply_text(f"❌ {e}")
 
 
 _SOURCE_COL_WIDTH = 18

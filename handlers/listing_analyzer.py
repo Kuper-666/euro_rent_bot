@@ -105,7 +105,15 @@ async def process_listing(update: Update, context: ContextTypes.DEFAULT_TYPE, li
                 )
                 log_referral_event("limit_ref_shown", user_id)
                 return
+            was_first_check = max(
+                int(user.get("total_checks", 0) or 0),
+                int(user.get("free_used", 0) or 0),
+            ) == 0
             use_check(user)
+            now_ts = time.time()
+            if was_first_check and not user.get("first_check_at"):
+                user["first_check_at"] = now_ts
+            user["last_activity"] = now_ts
             await asyncio.to_thread(save_user, user_id, user)
             await asyncio.to_thread(record_user_check, user_id, user.get("source", ""))
 

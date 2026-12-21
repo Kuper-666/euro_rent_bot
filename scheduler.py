@@ -81,6 +81,7 @@ async def _safe_send(chat_id, text, parse_mode=None, reply_markup=None, context=
 async def return_inactive_users(context=None):
     """Если юзер оплатил, но не писал 7 дней — напомнить."""
     from storage import load_data, save_data
+    from lifecycle import build_reminder_keyboard
     # load_data/save_data — синхронный full-table scan/overwrite Supabase.
     # Эта задача крутится на ОСНОВНОМ event loop бота (см. _run_async выше),
     # поэтому без to_thread она замораживает бота для ВСЕХ живых
@@ -91,6 +92,10 @@ async def return_inactive_users(context=None):
     sent = 0
 
     for user_id, user in data.items():
+        if not isinstance(user, dict):
+            continue
+        if user.get("reminders_opt_out"):
+            continue
         balance = user.get("balance", 0)
         last_paid = user.get("last_paid_at", 0)
         last_activity = user.get("last_activity", 0)
@@ -130,6 +135,7 @@ async def return_inactive_users(context=None):
             f"У тебя есть {remaining} проверок. "
             f"Хочешь проанализировать новое объявление?\n\n"
             f"Просто отправь ссылку или текст — я разберу за 5 секунд!",
+            reply_markup=build_reminder_keyboard(),
             context=context,
         )
         sent += 1
@@ -149,10 +155,15 @@ async def remind_last_free_check(context=None):
     """Напомнить тем, у кого осталась 1 бесплатная проверка."""
     from storage import load_data, save_data
     from config import FREE_LIMIT
+    from lifecycle import build_reminder_keyboard
     data = await asyncio.to_thread(load_data)
     sent = 0
 
     for user_id, user in data.items():
+        if not isinstance(user, dict):
+            continue
+        if user.get("reminders_opt_out"):
+            continue
         if user.get("balance", 0) > 0:
             continue
         if user.get("free_used", 0) != FREE_LIMIT - 1:
@@ -168,6 +179,7 @@ async def remind_last_free_check(context=None):
             "3 проверки — 300 Stars (~3EUR) -> /pay_3\n"
             "10 проверок — 900 Stars (~9EUR) -> /pay_9\n"
             "Безлимит/мес — 1900 Stars (~19EUR) -> /pay_19",
+            reply_markup=build_reminder_keyboard(),
             context=context,
         )
         sent += 1
@@ -180,12 +192,115 @@ async def remind_last_free_check(context=None):
 
 
 # ============================================================================
+# 2.1 НАПОМИНАНИЕ ЧЕРЕЗ 24 ЧАСА ПОСЛЕ ПЕРВОЙ ПРОВЕРКИ (каждый час)
+# ============================================================================
+
+async def remind_first_check(context=None):
+    """Напоминает пользователю через 24 часа после его первой проверки."""
+    from storage import load_data, save_data
+    from lifecycle import (
+        FIRST_CHECK_REMINDER_DELAY,
+        build_first_check_reminder_text,
+        build_reminder_keyboard,
+        parse_timestamp,
+    )
+    data = await asyncio.to_thread(load_data)
+    now = time.time()
+    sent = 0
+
+    for user_id, user in data.items():
+        if not isinstance(user, dict):
+            continue
+        if user.get("reminders_opt_out"):
+            continue
+        first_check_at = parse_timestamp(user.get("first_check_at"))
+        if not first_check_at:
+            # Старые пользователи (до миграции) — не шлём напоминание задним числом.
+            continue
+        if now - first_check_at < FIRST_CHECK_REMINDER_DELAY:
+            continue
+        if user.get("first_check_reminder_at"):
+            continue
+        try:
+            chat_id = int(user_id)
+        except (TypeError, ValueError):
+            continue
+
+        await _safe_send(
+            chat_id,
+            build_first_check_reminder_text(user),
+            reply_markup=build_reminder_keyboard(),
+            context=context,
+        )
+        sent += 1
+        user["first_check_reminder_at"] = now
+        await asyncio.sleep(0.3)
+
+    if sent:
+        await asyncio.to_thread(save_data, data)
+        logger.info("First-check reminders sent: %d", sent)
+
+
+# ============================================================================
+# 2.2 РЕАКТИВАЦИЯ ЧЕРЕЗ 14 ДНЕЙ БЕЗ АКТИВНОСТИ (каждые 6 часов)
+# ============================================================================
+
+async def reactivate_inactive_users(context=None):
+    """Одно реактивационное сообщение на каждый период 14+ дней без активности."""
+    from storage import load_data, save_data
+    from lifecycle import (
+        REACTIVATION_DELAY,
+        build_reactivation_text,
+        build_reminder_keyboard,
+        get_last_activity_ts,
+        parse_timestamp,
+    )
+    data = await asyncio.to_thread(load_data)
+    now = time.time()
+    sent = 0
+
+    for user_id, user in data.items():
+        if not isinstance(user, dict):
+            continue
+        if user.get("reminders_opt_out"):
+            continue
+        last_seen = get_last_activity_ts(user)
+        if not last_seen or (now - last_seen) < REACTIVATION_DELAY:
+            continue
+        last_reactivation = parse_timestamp(user.get("last_reactivation_at")) or 0
+        # Уже реактивировали в этот же период без активности — не спамим.
+        # Если пользователь вернулся (last_activity стала новее), то после
+        # следующих 14 дней тишины можно написать снова.
+        if last_reactivation and last_reactivation >= last_seen:
+            continue
+        try:
+            chat_id = int(user_id)
+        except (TypeError, ValueError):
+            continue
+
+        await _safe_send(
+            chat_id,
+            build_reactivation_text(user),
+            reply_markup=build_reminder_keyboard(),
+            context=context,
+        )
+        sent += 1
+        user["last_reactivation_at"] = now
+        await asyncio.sleep(0.3)
+
+    if sent:
+        await asyncio.to_thread(save_data, data)
+        logger.info("Reactivation messages sent: %d", sent)
+
+
+# ============================================================================
 # 3. ОБНОВЛЕНИЕ ПОСЛЕДНЕЙ АКТИВНОСТИ
 # ============================================================================
 
 def update_last_activity(user_id: str):
     """
-    Вызывается при каждом сообщении пользователя.
+    Вызывается при каждом приватном апдейте пользователя (через
+    handlers.lifecycle.touch_activity в group=-1).
 
     Раньше делала load_data()/save_data() — полный скан и перезапись ВСЕЙ
     таблицы Users на каждое сообщение от любого пользователя. Заменено на
@@ -429,10 +544,14 @@ def register_jobs(application):
                      name="scan_telegram_channels")
     jq.run_repeating(remind_last_free_check, interval=3600, first=240,
                      name="remind_last_free_check")
+    jq.run_repeating(remind_first_check, interval=3600, first=270,
+                     name="remind_first_check")
 
-    # Каждые 6 часов: возврат неактивных
+    # Каждые 6 часов: возврат неактивных и реактивация спящих (14 дней)
     jq.run_repeating(return_inactive_users, interval=21600, first=300,
                      name="return_inactive_users")
+    jq.run_repeating(reactivate_inactive_users, interval=21600, first=420,
+                     name="reactivate_inactive_users")
 
     # Понедельник 10:00: email-дайджест.
     # ВАЖНО: в python-telegram-bot v20+ дни недели в run_daily идут

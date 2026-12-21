@@ -16,7 +16,7 @@ from telegram import (
 )
 from telegram.ext import (
     Application, CommandHandler, MessageHandler, CallbackQueryHandler,
-    ChatMemberHandler, PreCheckoutQueryHandler, filters, ContextTypes
+    ChatMemberHandler, PreCheckoutQueryHandler, TypeHandler, filters, ContextTypes
 )
 from config import TELEGRAM_TOKEN, PDF_PRICE, VIP_PRICE
 from metrics import log_event
@@ -68,6 +68,7 @@ from handlers.payments import (
 from handlers.admin import (
     stats_command, ref_stats_command, metrics_command,
     subscribers_count, post_now, set_timezone, sources_command,
+    users_command,
 )
 from handlers.groups import (
     welcome_new_member, pin_message,
@@ -82,6 +83,12 @@ from listing_features import (
     format_holy_grail_alert, extract_price, record_price, extract_score,
     POPULAR_CITIES, list_cities, set_user_city
 )
+from handlers.lifecycle import (
+    touch_activity, handle_mute_reminders, reminders_on_command,
+)
+# update_last_activity оставлен в импорте для обратной совместимости/тестов:
+# фактически активность теперь обновляет touch_activity (handlers/lifecycle.py)
+# в group=-1 для всех приватных апдейтов, а не только текстовых сообщений.
 from scheduler import update_last_activity, register_jobs
 from health import run_health_checks
 from web import app
@@ -148,7 +155,8 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await btn_map[text](update, context)
         return
 
-    await asyncio.to_thread(update_last_activity, user_id)
+    # last_activity обновляется в touch_activity (group=-1) до этого хендлера
+    # для любого приватного апдейта — здесь повторно не пишем в БД.
     user = await asyncio.to_thread(get_user, user_id)
 
     followup = check_followups(user, lang)
@@ -392,6 +400,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             "total_checks": 0,
             "email": "",
             "source": source,
+            "last_activity": time.time(),
         }
         await asyncio.to_thread(save_data, data)
         log_event("new_user", user_id=user_id, source=source)
@@ -529,6 +538,10 @@ if __name__ == "__main__":
     # 2. Регистрируем все команды
     priv = filters.ChatType.PRIVATE
 
+    # group=-1: обновляем last_activity для любого приватного апдейта
+    # (сообщение, фото, команда, inline-кнопка, платёж) до основных хендлеров.
+    application.add_handler(TypeHandler(Update, touch_activity), group=-1)
+
     application.add_handler(CommandHandler("start", start, priv))
     application.add_handler(CommandHandler("help", help_command, priv))
     application.add_handler(CommandHandler("revolut", revolut_command, priv))
@@ -563,6 +576,8 @@ if __name__ == "__main__":
     application.add_handler(CommandHandler("post_now", post_now, priv))
     application.add_handler(CommandHandler("stats", stats_command, priv))
     application.add_handler(CommandHandler("sources", sources_command, priv))
+    application.add_handler(CommandHandler("users", users_command, priv))
+    application.add_handler(CommandHandler("reminders_on", reminders_on_command, priv))
 
     # Phase 1: Новые фичи
     application.add_handler(CommandHandler("favorite", favorite_command, priv))
@@ -595,6 +610,7 @@ if __name__ == "__main__":
     application.add_handler(ChatMemberHandler(welcome_new_member, ChatMemberHandler.CHAT_MEMBER))
     application.add_handler(CallbackQueryHandler(handle_city_selection, pattern=r'^select_city:'))
     application.add_handler(CallbackQueryHandler(handle_lang_switch, pattern=r'^lang_'))
+    application.add_handler(CallbackQueryHandler(handle_mute_reminders, pattern=r'^mute_reminders$'))
     application.add_handler(CallbackQueryHandler(handle_new_listing, pattern=r'^new$'))
     application.add_handler(CallbackQueryHandler(handle_analyze_ad, pattern=r'^(analyze_ad|analyze_rss):'))
     application.add_handler(CallbackQueryHandler(handle_skip_ad, pattern=r'^skip_ad$'))

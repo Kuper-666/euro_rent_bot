@@ -94,6 +94,10 @@ def _user_to_row(uid: str, info: dict) -> dict:
         "last_reminder": info.get("last_reminder", 0),
         "last_limit_reminder": info.get("last_limit_reminder", 0),
         "source": info.get("source", "") or "",
+        "first_check_at": info.get("first_check_at", 0) or 0,
+        "first_check_reminder_at": info.get("first_check_reminder_at", 0) or 0,
+        "last_reactivation_at": info.get("last_reactivation_at", 0) or 0,
+        "reminders_opt_out": bool(info.get("reminders_opt_out", False)),
     }
 
 
@@ -116,8 +120,8 @@ def _row_to_user(row: dict) -> dict:
         "vip": row.get("vip", False),
         "ref_code": row.get("ref_code", ""),
         "referrals": referrals_raw if isinstance(referrals_raw, list) else [],
-        "last_paid_at": row.get("last_paid_at", 0),
-        "last_activity": row.get("last_activity", 0),
+        "last_paid_at": row.get("last_paid_at", 0) or 0,
+        "last_activity": row.get("last_activity", 0) or 0,
         "filter_furnished": row.get("filter_furnished", False),
         "filter_pets": row.get("filter_pets", False),
         "filter_parking": row.get("filter_parking", False),
@@ -134,44 +138,86 @@ def _row_to_user(row: dict) -> dict:
         "last_reminder": row.get("last_reminder", 0),
         "last_limit_reminder": row.get("last_limit_reminder", 0),
         "source": row.get("source", "") or "",
+        "first_check_at": row.get("first_check_at", 0) or 0,
+        "first_check_reminder_at": row.get("first_check_reminder_at", 0) or 0,
+        "last_reactivation_at": row.get("last_reactivation_at", 0) or 0,
+        "reminders_opt_out": bool(row.get("reminders_opt_out", False)),
     }
 
 
-# None = ещё не проверяли, False = колонки Users.source нет (миграция не применена)
-_source_column_supported = None
+# Колонки, которые появляются только после миграций (source —
+# migrate_source_tracking.sql, остальные — migrate_lifecycle.sql). Если
+# миграция ещё не применена, Supabase отвечает PGRST204 на INSERT/UPDATE с
+# такой колонкой. Не роняем сохранение и не уходим в JSON-fallback: убираем
+# отсутствующую колонку из строки и один раз предупреждаем админа.
+_OPTIONAL_USER_COLUMNS = (
+    "source",
+    "first_check_at",
+    "first_check_reminder_at",
+    "last_reactivation_at",
+    "reminders_opt_out",
+)
+_missing_user_columns = set()
+_missing_migration_alerted = set()
 
 
 def _prepare_row(uid: str, info: dict) -> dict:
     row = _user_to_row(uid, info)
-    if _source_column_supported is False:
-        row.pop("source", None)
+    for col in _missing_user_columns:
+        row.pop(col, None)
     return row
 
 
-def _handle_missing_source_column(row_data: dict, err_str: str):
+def _handle_missing_column(row_data: dict, err_str: str):
     """
-    Если миграция source ещё не применена, Supabase отвечает PGRST204 на
-    update/insert с колонкой source. Не роняем сохранение пользователя и не
-    уходим в JSON-fallback — повторяем запись без source и один раз
-    предупреждаем админа.
+    Если миграция ещё не применена, Supabase отвечает PGRST204 с именем
+    отсутствующей колонки. Возвращаем копию строки без этой колонки и один
+    раз алертим админа. None — если ошибка не про опциональную колонку.
     """
-    global _source_column_supported
-    if "PGRST204" not in err_str or "source" not in err_str or "source" not in row_data:
+    if "PGRST204" not in err_str:
         return None
-    first_time = _source_column_supported is not False
-    _source_column_supported = False
-    if first_time:
+    missing = None
+    for col in _OPTIONAL_USER_COLUMNS:
+        if col in row_data and col in err_str:
+            missing = col
+            break
+    if not missing:
+        return None
+    _missing_user_columns.add(missing)
+    migration = (
+        "migrate_source_tracking.sql"
+        if missing == "source"
+        else "migrate_lifecycle.sql"
+    )
+    if migration not in _missing_migration_alerted:
+        _missing_migration_alerted.add(migration)
         logger.error(
-            "Supabase: колонка Users.source отсутствует — сохраняю без неё. "
-            "Примени migrate_source_tracking.sql"
+            "Supabase: колонка Users.%s отсутствует — сохраняю без неё. Примени %s",
+            missing, migration,
         )
         alert_admin(
-            "pgrst204_source",
-            "Supabase: колонка Users.source ещё не создана (миграция "
-            "migrate_source_tracking.sql не применена). Бот продолжает работать, "
-            "но источники переходов не сохраняются до применения миграции.",
+            "pgrst204_source" if missing == "source" else "pgrst204_lifecycle",
+            f"Supabase: колонка Users.{missing} ещё не создана (миграция "
+            f"{migration} не применена). Бот продолжает работать, но поля "
+            f"жизненного цикла/источника не сохраняются до применения миграции.",
         )
-    return {k: v for k, v in row_data.items() if k != "source"}
+    return {k: v for k, v in row_data.items() if k != missing}
+
+
+def _upsert_user_row(sb, uid: str, row_data: dict, exists: bool) -> None:
+    """INSERT/UPDATE строки Users с отбрасыванием отсутствующих колонок."""
+    for _ in range(len(_OPTIONAL_USER_COLUMNS) + 1):
+        try:
+            if exists:
+                sb.table(SUPABASE_TABLE).update(row_data).eq("user_id", uid).execute()
+            else:
+                sb.table(SUPABASE_TABLE).insert(row_data).execute()
+            return
+        except Exception as inner_e:
+            retry_row = _handle_missing_column(row_data, str(inner_e))
+            if retry_row is None:
+                raise
+            row_data = retry_row
 
 
 def load_data():
@@ -228,19 +274,7 @@ def save_data(data):
                 # Обновляем или вставляем каждого пользователя
                 for uid, info in data.items():
                     row_data = _prepare_row(uid, info)
-                    try:
-                        if uid in existing:
-                            sb.table(SUPABASE_TABLE).update(row_data).eq("user_id", uid).execute()
-                        else:
-                            sb.table(SUPABASE_TABLE).insert(row_data).execute()
-                    except Exception as inner_e:
-                        retry_row = _handle_missing_source_column(row_data, str(inner_e))
-                        if retry_row is None:
-                            raise
-                        if uid in existing:
-                            sb.table(SUPABASE_TABLE).update(retry_row).eq("user_id", uid).execute()
-                        else:
-                            sb.table(SUPABASE_TABLE).insert(retry_row).execute()
+                    _upsert_user_row(sb, uid, row_data, uid in existing)
                 return
             except Exception as e:
                 err_str = str(e)
@@ -268,19 +302,7 @@ def save_user(user_id: str, user_data: dict):
                 sb = _get_supabase()
                 result = sb.table(SUPABASE_TABLE).select("user_id").eq("user_id", user_id).execute()
                 row_data = _prepare_row(user_id, user_data)
-                try:
-                    if result.data:
-                        sb.table(SUPABASE_TABLE).update(row_data).eq("user_id", user_id).execute()
-                    else:
-                        sb.table(SUPABASE_TABLE).insert(row_data).execute()
-                except Exception as inner_e:
-                    retry_row = _handle_missing_source_column(row_data, str(inner_e))
-                    if retry_row is None:
-                        raise
-                    if result.data:
-                        sb.table(SUPABASE_TABLE).update(retry_row).eq("user_id", user_id).execute()
-                    else:
-                        sb.table(SUPABASE_TABLE).insert(retry_row).execute()
+                _upsert_user_row(sb, user_id, row_data, bool(result.data))
                 return
             except Exception as e:
                 err_str = str(e)
