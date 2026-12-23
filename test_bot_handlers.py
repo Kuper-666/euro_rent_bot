@@ -1493,7 +1493,7 @@ class TestHealthChecks(unittest.IsolatedAsyncioTestCase):
         application = MagicMock()
         fake_info = MagicMock()
         fake_info.last_error_message = None
-        fake_info.url = "https://example.onrender.com/123:ABC"
+        fake_info.url = "https://example.onrender.com/webhook"
         fake_info.pending_update_count = 0
         fake_info.last_error_date = None
         application.bot.get_webhook_info = AsyncMock(return_value=fake_info)
@@ -1521,7 +1521,7 @@ class TestHealthChecks(unittest.IsolatedAsyncioTestCase):
         application = MagicMock()
         fake_info = MagicMock()
         fake_info.last_error_message = "Wrong response from the webhook: 502 Bad Gateway"
-        fake_info.url = "https://example.onrender.com/123:ABC"
+        fake_info.url = "https://example.onrender.com/webhook"
         fake_info.pending_update_count = 47
         fake_info.last_error_date = None
         application.bot.get_webhook_info = AsyncMock(return_value=fake_info)
@@ -1549,7 +1549,7 @@ class TestHealthChecks(unittest.IsolatedAsyncioTestCase):
         application = MagicMock()
         fake_info = MagicMock()
         fake_info.last_error_message = None
-        fake_info.url = "https://old-service-name.onrender.com/123:ABC"
+        fake_info.url = "https://old-service-name.onrender.com/webhook"
         fake_info.pending_update_count = 0
         fake_info.last_error_date = None
         application.bot.get_webhook_info = AsyncMock(return_value=fake_info)
@@ -1562,13 +1562,17 @@ class TestHealthChecks(unittest.IsolatedAsyncioTestCase):
 
         self.assertFalse(ok)
         self.assertFalse(checks["webhook"]["url_matches_expected"])
+        # SECURITY: /health is unauthenticated; webhook URLs (legacy ones
+        # contained the bot token) must never be returned.
+        self.assertNotIn("actual_url", checks["webhook"])
+        self.assertNotIn("expected_url", checks["webhook"])
 
     async def test_storage_failure_reported(self):
         import bot as bot_module
         application = MagicMock()
         fake_info = MagicMock()
         fake_info.last_error_message = None
-        fake_info.url = "https://example.onrender.com/123:ABC"
+        fake_info.url = "https://example.onrender.com/webhook"
         fake_info.pending_update_count = 0
         fake_info.last_error_date = None
         application.bot.get_webhook_info = AsyncMock(return_value=fake_info)
@@ -1592,7 +1596,7 @@ class TestHealthChecks(unittest.IsolatedAsyncioTestCase):
         application = MagicMock()
         fake_info = MagicMock()
         fake_info.last_error_message = None
-        fake_info.url = "https://example.onrender.com/123:ABC"
+        fake_info.url = "https://example.onrender.com/webhook"
         fake_info.pending_update_count = 0
         fake_info.last_error_date = None
         application.bot.get_webhook_info = AsyncMock(return_value=fake_info)

@@ -90,7 +90,7 @@ from handlers.lifecycle import (
 # фактически активность теперь обновляет touch_activity (handlers/lifecycle.py)
 # в group=-1 для всех приватных апдейтов, а не только текстовых сообщений.
 from scheduler import update_last_activity, register_jobs
-from health import run_health_checks
+from health import run_health_checks, get_webhook_secret, webhook_path
 from web import app
 
 _flood_tracker = {}  # user_id -> (count, window_start)
@@ -651,8 +651,15 @@ if __name__ == "__main__":
         # Run Flask in main thread
         from web import app
         # Add webhook route to Flask app
-        @app.post(f"/{TELEGRAM_TOKEN}")
+        @app.post(webhook_path())
         def webhook():
+            # SECURITY: token is no longer in the URL path; Telegram sends
+            # the secret in X-Telegram-Bot-Api-Secret-Token header.
+            if not secrets.compare_digest(
+                request.headers.get("X-Telegram-Bot-Api-Secret-Token", ""),
+                get_webhook_secret(),
+            ):
+                return jsonify({"ok": False}), 403
             if application:
                 update = Update.de_json(data=request.get_json(force=True), bot=application.bot)
                 if update:
@@ -662,7 +669,7 @@ if __name__ == "__main__":
         @app.get("/health")
         def health():
             overall_ok, checks = asyncio.run_coroutine_threadsafe(
-                run_health_checks(application, WEBHOOK_URL, TELEGRAM_TOKEN), loop
+                run_health_checks(application, WEBHOOK_URL), loop
             ).result(timeout=15)
             status_code = 200 if overall_ok else 503
             return jsonify({"ok": overall_ok, "checks": checks}), status_code
@@ -685,9 +692,10 @@ if __name__ == "__main__":
         # webhook заново, что могло приводить к полной тишине без единой
         # ошибки в логах Render (апдейт не долетает до процесса вообще).
         async def set_webhook():
-            full_url = WEBHOOK_URL + f"/{TELEGRAM_TOKEN}"
+            full_url = WEBHOOK_URL.rstrip("/") + webhook_path()
             await application.bot.set_webhook(
                 full_url,
+                secret_token=get_webhook_secret(),
                 allowed_updates=["message", "callback_query", "chat_member",
                                   "my_chat_member", "pre_checkout_query"],
                 drop_pending_updates=False,
@@ -697,13 +705,13 @@ if __name__ == "__main__":
             # Render, без ручного похода на api.telegram.org/getWebhookInfo.
             info = await application.bot.get_webhook_info()
             logging.info(
-                "Webhook info after set: url=%s pending_update_count=%s "
+                "Webhook info after set: pending_update_count=%s "
                 "last_error_date=%s last_error_message=%s",
-                info.url, info.pending_update_count,
+                info.pending_update_count,
                 info.last_error_date, info.last_error_message,
             )
         loop.run_until_complete(set_webhook())
-        logging.info(f"Webhook set to {WEBHOOK_URL}/{TELEGRAM_TOKEN}")
+        logging.info("Webhook set (URL redacted)")
         # Run Flask in a thread
         flask_thread = threading.Thread(target=run_flask, daemon=True)
         flask_thread.start()

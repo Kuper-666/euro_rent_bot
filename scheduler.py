@@ -459,7 +459,7 @@ async def send_daily_admin_report(context=None):
         return
 
     from metrics import get_daily_summary
-    from health import run_health_checks
+    from health import run_health_checks, get_webhook_secret, webhook_path
 
     summary = get_daily_summary(hours=24)
 
@@ -468,7 +468,7 @@ async def send_daily_admin_report(context=None):
     health_line = "—"
     if webhook_url:
         try:
-            ok, checks = await run_health_checks(context.application, webhook_url, token)
+            ok, checks = await run_health_checks(context.application, webhook_url)
             if ok:
                 health_line = "✅ всё в порядке"
             else:
@@ -620,7 +620,7 @@ async def check_bot_health(context=None):
     if not context or not context.application:
         return
 
-    from health import run_health_checks
+    from health import run_health_checks, get_webhook_secret, webhook_path
     from alerting import alert_admin
 
     webhook_url = os.getenv("WEBHOOK_URL", "")
@@ -631,7 +631,7 @@ async def check_bot_health(context=None):
         return
 
     try:
-        ok, checks = await run_health_checks(context.application, webhook_url, token)
+        ok, checks = await run_health_checks(context.application, webhook_url)
     except Exception as e:
         logger.warning("check_bot_health itself failed: %s", e)
         return
@@ -642,20 +642,21 @@ async def check_bot_health(context=None):
     webhook_check = checks.get("webhook", {})
     if not webhook_check.get("ok") and not webhook_check.get("url_matches_expected"):
         try:
-            full_url = webhook_url + f"/{token}"
+            full_url = webhook_url.rstrip("/") + webhook_path()
             await context.application.bot.set_webhook(
                 full_url,
+                secret_token=get_webhook_secret(),
                 allowed_updates=["message", "callback_query", "chat_member",
                                   "my_chat_member", "pre_checkout_query"],
                 drop_pending_updates=False,
             )
             info = await context.application.bot.get_webhook_info()
             logger.info(
-                "Auto-repaired webhook: url=%s pending=%s last_error=%s",
-                info.url, info.pending_update_count, info.last_error_message,
+                "Auto-repaired webhook: pending=%s last_error=%s",
+                info.pending_update_count, info.last_error_message,
             )
             # Re-check after repair
-            ok, checks = await run_health_checks(context.application, webhook_url, token)
+            ok, checks = await run_health_checks(context.application, webhook_url)
         except Exception as e:
             logger.warning("Failed to auto-repair webhook: %s", e)
 

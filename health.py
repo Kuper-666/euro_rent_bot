@@ -9,11 +9,33 @@ HTTP-эндпоинта), и scheduler.py (для периодической п�
 верхнем уровне (from scheduler import update_last_activity, register_jobs).
 """
 
+import os
+import secrets
 import time
 import asyncio
 
+_WEBHOOK_SECRET = None
 
-async def run_health_checks(application, webhook_url: str, telegram_token: str) -> tuple[bool, dict]:
+
+def get_webhook_secret() -> str:
+    """Secret token for webhook header check.
+
+    From WEBHOOK_SECRET_TOKEN env if set, otherwise generated once per
+    process. The same value is passed to setWebhook(secret_token=...)
+    and compared against X-Telegram-Bot-Api-Secret-Token header.
+    Never logged.
+    """
+    global _WEBHOOK_SECRET
+    if _WEBHOOK_SECRET is None:
+        _WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET_TOKEN") or secrets.token_urlsafe(32)
+    return _WEBHOOK_SECRET
+
+
+def webhook_path() -> str:
+    return "/webhook"
+
+
+async def run_health_checks(application, webhook_url: str, telegram_token: str = "") -> tuple[bool, dict]:
     """
     Реальная проверка состояния бота — Supabase, webhook, планировщик.
 
@@ -35,22 +57,20 @@ async def run_health_checks(application, webhook_url: str, telegram_token: str) 
 
     try:
         info = await application.bot.get_webhook_info()
-        expected_url = f"{webhook_url}/{telegram_token}"
+        # SECURITY: never expose webhook URL — legacy URLs contained the
+        # bot token in the path, and /health is unauthenticated.
+        expected_url = webhook_url.rstrip("/") + webhook_path()
         url_matches = info.url == expected_url
         checks["webhook"] = {
             "ok": not info.last_error_message and url_matches,
             "url_matches_expected": url_matches,
-            "actual_url": info.url or "(empty)",
-            "expected_url": expected_url,
             "pending_update_count": info.pending_update_count,
             "last_error_message": info.last_error_message,
             "last_error_date": info.last_error_date.isoformat() if info.last_error_date else None,
         }
         if not url_matches:
             import logging
-            logging.warning(
-                "Webhook URL mismatch: actual=%s expected=%s", info.url, expected_url
-            )
+            logging.warning("Webhook URL mismatch (URLs redacted)")
     except Exception as e:
         checks["webhook"] = {"ok": False, "error": str(e)[:200]}
 
