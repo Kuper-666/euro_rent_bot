@@ -8,6 +8,7 @@ import time
 import html
 import logging
 import asyncio
+from urllib.parse import quote
 from telegram import Update
 from telegram.ext import ContextTypes
 
@@ -155,32 +156,34 @@ async def process_listing(update: Update, context: ContextTypes.DEFAULT_TYPE, li
                     except Exception:
                         pass
                     user.pop("referred_by", None)
-                if user.get("free_used", 0) == 1:
-                    ref_code = user.get("ref_code", "")
-                    ref_link = f"https://t.me/{context.bot.username}?start={ref_code}" if ref_code else ""
-                    aha_msg = (
-                        f"🎉 Это была ваша первая проверка!\n\n"
-                        f"Если пригодилось — пригласите друга, который тоже ищет квартиру, "
-                        f"и получите +1 проверку бесплатно.\n\n"
-                        f"Ваша ссылка: {ref_link}"
-                    )
-                    await update.message.reply_text(aha_msg, reply_markup=kb(update))
-                    log_referral_event("aha_moment_shown", user_id)
-                elif user.get("free_used", 0) % 5 == 0 and user.get("free_used", 0) > 0:
-                    ref_code = user.get("ref_code", "")
-                    ref_link = f"https://t.me/{context.bot.username}?start={ref_code}" if ref_code else ""
-                    if user.get("balance", 0) == -1:
-                        total_checks = "∞"
-                    else:
-                        total_checks = user.get("free_used", 0) + max(0, user.get("balance", 0))
-                    gentle_msg = (
-                        f"📊 Вы уже сделали {total_checks} проверок с ботом!\n\n"
-                        f"Если знаете кого-то в похожей ситуации — "
-                        f"пригласите и получите +1 проверку бесплатно.\n\n"
-                        f"Ваша ссылка: {ref_link}"
-                    )
-                    await update.message.reply_text(gentle_msg, reply_markup=kb(update))
-                    log_referral_event("5check_trigger_shown", user_id, {"total_checks": total_checks})
+                    await asyncio.to_thread(save_user, user_id, user)
+
+            if user.get("free_used", 0) == 1:
+                ref_code = user.get("ref_code", "")
+                ref_link = f"https://t.me/{context.bot.username}?start={ref_code}" if ref_code else ""
+                aha_msg = (
+                    f"🎉 Это была ваша первая проверка!\n\n"
+                    f"Если пригодилось — пригласите друга, который тоже ищет квартиру, "
+                    f"и получите +1 проверку бесплатно.\n\n"
+                    f"Ваша ссылка: {ref_link}"
+                )
+                await update.message.reply_text(aha_msg, reply_markup=kb(update))
+                log_referral_event("aha_moment_shown", user_id)
+            elif user.get("free_used", 0) % 5 == 0 and user.get("free_used", 0) > 0:
+                ref_code = user.get("ref_code", "")
+                ref_link = f"https://t.me/{context.bot.username}?start={ref_code}" if ref_code else ""
+                if user.get("balance", 0) == -1:
+                    total_checks = "∞"
+                else:
+                    total_checks = user.get("free_used", 0) + max(0, user.get("balance", 0))
+                gentle_msg = (
+                    f"📊 Вы уже сделали {total_checks} проверок с ботом!\n\n"
+                    f"Если знаете кого-то в похожей ситуации — "
+                    f"пригласите и получите +1 проверку бесплатно.\n\n"
+                    f"Ваша ссылка: {ref_link}"
+                )
+                await update.message.reply_text(gentle_msg, reply_markup=kb(update))
+                log_referral_event("5check_trigger_shown", user_id, {"total_checks": total_checks})
 
         remaining = calc_remaining(user)
         clean_result = re.sub(r'<[^>]+>', '', result)
@@ -191,7 +194,14 @@ async def process_listing(update: Update, context: ContextTypes.DEFAULT_TYPE, li
         safe_balance = html.escape(f"\n\nОсталось проверок: ") + remaining_text
         ref_code = user.get("ref_code", "")
         share_url = f"https://t.me/{context.bot.username}?start={ref_code}" if ref_code else ""
-        safe_share = f"\n\n{html.escape(get_msg(lang, 'share_text'))}\n<a href=\"{share_url}\">Поделиться с другом</a>" if share_url else ""
+        if share_url:
+            share_picker = (
+                f"https://t.me/share/url?url={quote(share_url, safe='')}"
+                f"&text={quote('Проверил объявление об аренде в Европе за 5 секунд — 3 проверки бесплатно!', safe='')}"
+            )
+            safe_share = f"\n\n{html.escape(get_msg(lang, 'share_text'))}\n<a href=\"{html.escape(share_picker)}\">Поделиться с другом</a>"
+        else:
+            safe_share = ""
 
         work_address = user.get("work_address", "")
         travel_note = ""

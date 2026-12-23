@@ -29,6 +29,31 @@ def b2b():
     return _load("b2b.html"), 200
 
 
+@app.route("/robots.txt")
+def robots_txt():
+    body = (
+        "User-agent: *\n"
+        "Allow: /\n"
+        "Disallow: /api/\n"
+        "Disallow: /webhook\n"
+        "Disallow: /health\n"
+        "Sitemap: https://euro-rent-bot.onrender.com/sitemap.xml\n"
+    )
+    return body, 200, {"Content-Type": "text/plain; charset=utf-8"}
+
+
+@app.route("/sitemap.xml")
+def sitemap_xml():
+    body = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        '  <url><loc>https://euro-rent-bot.onrender.com/</loc><priority>1.0</priority></url>\n'
+        '  <url><loc>https://euro-rent-bot.onrender.com/b2b</loc><priority>0.8</priority></url>\n'
+        '</urlset>\n'
+    )
+    return body, 200, {"Content-Type": "application/xml; charset=utf-8"}
+
+
 # ── Mobile app API (EuroRent Lens) ──────────────────────────────────
 
 def _check_api_key():

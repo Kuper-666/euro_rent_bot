@@ -57,7 +57,7 @@ async def group_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         return
     bot_username = context.bot.username
     keyboard = InlineKeyboardMarkup([
-        [InlineKeyboardButton("🚀 Открыть бота в личке", url=f"https://t.me/{bot_username}")]
+        [InlineKeyboardButton("🚀 Открыть бота в личке", url=f"https://t.me/{bot_username}?start=group")]
     ])
     await update.message.reply_text(
         "👋 Нажмите кнопку ниже, чтобы начать работу со мной в личке!",
@@ -137,52 +137,19 @@ async def handle_group_listing(update: Update, context: ContextTypes.DEFAULT_TYP
     if greeting_pattern.match(text.strip()):
         return
 
-    is_group_admin = False
-    try:
-        member = await context.bot.get_chat_member(
-            update.effective_chat.id, update.effective_user.id
-        )
-        if member.status in ["administrator", "creator"]:
-            is_group_admin = True
-    except Exception:
-        pass
-
-    if not is_group_admin:
-        # Обычные пользователи — перенаправляем в личку с ботом
-        if has_url:
-            lang = await asyncio.to_thread(get_lang, update)
-            listing_url = text.strip().split()[0]
-            token = await asyncio.to_thread(create_url_token, listing_url)
-            keyboard = InlineKeyboardMarkup([
-                [InlineKeyboardButton("🔍 Проверить скрытые платежи", callback_data=f"analyze_ad:{token}")]
-            ])
-            await update.message.reply_text(
-                get_msg(lang, "group_redirect"),
-                reply_markup=keyboard,
-            )
-        return
-
-    bot_username = context.bot.username
-
-    has_url = text.strip().startswith(("http://", "https://", "t.me/"))
+    url_match = re.search(r'(https?://\S+|t\.me/\S+)', text, re.IGNORECASE)
+    has_url = bool(url_match)
 
     # Бот отвечает ТОЛЬКО на ссылки. Обычные тексты — игнорируем.
     if not has_url:
         return
 
+    listing_url = url_match.group(1)
     lang = await asyncio.to_thread(get_lang, update)
-
-    if has_url:
-        listing_url = text.strip().split()[0]
-        token = await asyncio.to_thread(create_url_token, listing_url)
-        keyboard = InlineKeyboardMarkup([
-            [InlineKeyboardButton("🔍 Проверить скрытые платежи", callback_data=f"analyze_ad:{token}")]
-        ])
-    else:
-        keyboard = InlineKeyboardMarkup([
-            [InlineKeyboardButton("🚀 Открыть бота в личке", url=f"https://t.me/{bot_username}")]
-        ])
-
+    token = await asyncio.to_thread(create_url_token, listing_url)
+    keyboard = InlineKeyboardMarkup([
+        [InlineKeyboardButton("🔍 Проверить скрытые платежи", callback_data=f"analyze_ad:{token}")]
+    ])
     await update.message.reply_text(
         get_msg(lang, "group_redirect"),
         reply_markup=keyboard,

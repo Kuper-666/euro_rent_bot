@@ -2204,5 +2204,81 @@ class TestCheckBotHealthJob(unittest.IsolatedAsyncioTestCase):
                       "check_bot_health is not registered via job_queue.run_repeating in register_jobs")
 
 
+
+class TestGrowthAndGroupFixes(unittest.IsolatedAsyncioTestCase):
+    async def test_group_listing_non_admin_with_url_does_not_crash(self):
+        """Regression: has_url used to be referenced before assignment for
+        non-admin members, causing UnboundLocalError on every group message."""
+        from handlers import groups
+        update = MagicMock()
+        update.effective_user.id = 42
+        update.effective_chat.id = -100123
+        update.effective_chat.type = "supergroup"
+        update.message.text = "Ребят, нормальная квартира? https://www.immowelt.de/expose/12345"
+        update.message.reply_text = AsyncMock()
+        context = MagicMock()
+        context.bot.username = "expat_rent_bot"
+
+        with patch.object(groups, "get_lang", return_value="ru"),              patch.object(groups, "create_url_token", return_value="tok123") as mock_tok:
+            await groups.handle_group_listing(update, context)
+
+        mock_tok.assert_called_once_with("https://www.immowelt.de/expose/12345")
+        update.message.reply_text.assert_awaited_once()
+
+    async def test_group_start_uses_source_attribution(self):
+        from handlers import groups
+        update = MagicMock()
+        update.effective_user.id = 42
+        update.message.reply_text = AsyncMock()
+        context = MagicMock()
+        context.bot.username = "expat_rent_bot"
+
+        await groups.group_start(update, context)
+        kb = update.message.reply_text.call_args.kwargs["reply_markup"]
+        self.assertEqual(kb.inline_keyboard[0][0].url, "https://t.me/expat_rent_bot?start=group")
+
+    async def test_organic_user_gets_aha_moment_and_share_picker(self):
+        """Regression: aha-moment trigger was nested inside `if referred_by`,
+        so organic users never received the referral invite after check #1."""
+        from handlers import listing_analyzer
+        update = MagicMock()
+        update.effective_user.id = 999999
+        update.effective_chat.type = "private"
+        update.message.reply_text = AsyncMock()
+        context = MagicMock()
+        context.bot.username = "expat_rent_bot"
+
+        fake_user = {"free_used": 0, "total_checks": 0, "balance": 0, "ref_code": "ref_abc", "source": "landing"}
+        fake_resp = MagicMock()
+        fake_resp.choices = [MagicMock(message=MagicMock(content="Score: 8/10. Good apartment."))]
+        fake_client = MagicMock()
+        fake_client.chat.completions.create.return_value = fake_resp
+
+        with patch.object(listing_analyzer, "client", fake_client),              patch.object(listing_analyzer, "get_user", return_value=fake_user),              patch.object(listing_analyzer, "save_user"),              patch.object(listing_analyzer, "record_user_check"),              patch.object(listing_analyzer, "track_last_url"),              patch.object(listing_analyzer, "record_listing"),              patch.object(listing_analyzer, "record_price"),              patch.object(listing_analyzer, "log_referral_event") as mock_ref_log,              patch.object(listing_analyzer, "safe_send", new_callable=AsyncMock) as mock_send:
+            await listing_analyzer.process_listing(update, context, "Berlin 1200 EUR 2 rooms", "999999", "ru")
+
+        mock_ref_log.assert_any_call("aha_moment_shown", "999999")
+        sent_text = mock_send.call_args.args[1]
+        self.assertIn("https://t.me/share/url?url=", sent_text)
+
+    def test_web_seo_endpoints_and_landing_pricing(self):
+        import web as web_module
+        client = web_module.app.test_client()
+
+        home = client.get("/").get_data(as_text=True)
+        self.assertIn("3 проверки", home)
+        self.assertIn("10 проверок", home)
+        self.assertIn("https://t.me/expat_rent_bot?start=landing", home)
+        self.assertIn('property="og:title"', home)
+
+        robots = client.get("/robots.txt")
+        self.assertEqual(robots.status_code, 200)
+        self.assertIn("sitemap.xml", robots.get_data(as_text=True))
+
+        sitemap = client.get("/sitemap.xml")
+        self.assertEqual(sitemap.status_code, 200)
+        self.assertIn("/b2b", sitemap.get_data(as_text=True))
+
+
 if __name__ == "__main__":
     unittest.main()

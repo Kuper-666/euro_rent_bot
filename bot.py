@@ -342,7 +342,7 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     photo = update.message.photo[-1]
     file = await context.bot.get_file(photo.file_id)
     photo_bytes = await file.download_as_bytearray()
-    listing_text = ocr_from_photo(bytes(photo_bytes))
+    listing_text = await asyncio.to_thread(ocr_from_photo, bytes(photo_bytes))
 
     if not listing_text or listing_text.startswith("ERROR"):
         await update.message.reply_text("❌ Не удалось распознать текст. Попробуйте отправить текст или ссылку.", reply_markup=kb(update))
