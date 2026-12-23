@@ -180,6 +180,10 @@ def fetch_week_entries():
                     continue
                 title = strip_html(entry.get("title", ""))
                 summary = strip_html(entry.get("summary", ""))[:500]
+                # Google Alerts — всемирный, дайджест только по Европе.
+                from geo_filter import is_european_listing
+                if not is_european_listing(title, summary, url):
+                    continue
                 entries.append({"url": url, "title": title, "summary": summary})
         except Exception as e:
             logger.error(f"RSS error: {e}")

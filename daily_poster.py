@@ -125,6 +125,18 @@ async def send_daily_post():
         # живым пользователям, пока RSS-фид грузится.
         feed = await asyncio.to_thread(feedparser.parse, RSS_FEED_URL)
 
+        # Google Alerts отдаёт объявления со всего мира (Brazzaville,
+        # Mauritius, Peninsula OH…) — в группу только Европа.
+        from geo_filter import is_european_listing
+        feed.entries = [
+            e for e in feed.entries
+            if is_european_listing(
+                strip_html(e.get("title", "")),
+                strip_html(e.get("summary", "")),
+                e.get("link", ""),
+            )
+        ]
+
         if not feed.entries:
             await bot.send_message(
                 chat_id=GROUP_ID,
